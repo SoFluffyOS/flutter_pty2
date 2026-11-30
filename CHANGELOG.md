@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Breaking changes
+
+* iOS builds no native library, so iOS apps build: iOS apps can't start
+  processes, and its SDK lacks `libproc.h`. Starting a session on iOS fails.
+
 ### Features
 
 * Add `PtySession.hasForegroundProcess`: whether a program the shell started

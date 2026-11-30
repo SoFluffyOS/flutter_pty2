@@ -11,8 +11,9 @@ under a new pub package name.
 This package provides a Dart FFI pseudo-terminal implementation for spawning
 and controlling terminal processes, in Flutter apps and in Dart command-line
 apps. It uses the clean-slate session API below; the legacy `Pty.start` API is
-not available. Platform verification is tracked separately for Windows,
-Android, and iOS.
+not available. Platform verification is tracked separately for Windows
+and Android. iOS apps can't start processes, so iOS builds bundle no native
+library.
 
 The package requires Dart 3.10 or newer (Flutter 3.38 or newer). Its build hook
 compiles the native library with the platform's C compiler, so `flutter build`,
@@ -29,7 +30,7 @@ program that also runs `dart:io` processes.
 
 | Linux | macOS | Windows | Android | iOS |
 | :---: | :---: | :-----: | :-----: | :---: |
-|   ✔️   |   ✔️   |    🧪    |    ✔️    |  🧪  |
+|   ✔️   |   ✔️   |    🧪    |    ✔️    |  ✖️  |
 
 ## Quick start
 
@@ -105,10 +106,8 @@ structured errors, and lifecycle stress coverage. Windows has the ConPTY,
 Job Object, worker implementation, and mandatory Windows native/integration
 stress gates in CI; local runtime verification still requires Windows. Android has an
 `arm64-v8a` and `x86_64` NDK build paths and has passed the clean-slate output
-and input integration subset on an API 35 emulator. iOS has passed the
-clean-slate output and input integration subset on an iPhone simulator;
-physical-device runtime verification is still required before claiming
-production iOS support.
+and input integration subset on an API 35 emulator. iOS builds no native
+library: iOS apps can't start processes, and its SDK lacks `libproc.h`.
 
 ---
 
@@ -159,16 +158,6 @@ flutter test -d emulator-5554 \
 ```
 
 The same example-app command is used by the scheduled Android emulator job.
-
-The iOS clean-slate integration subset runs from the generated example app on
-an available iPhone simulator:
-
-```sh
-cd example
-flutter pub get
-flutter test -d <ios-simulator-udid> \
-  integration_test/clean_slate_ios_integration_test.dart
-```
 
 Use `libflutter_pty2.so` on Linux and `flutter_pty2.dll` on Windows. The
 native CTest suite is available in the native build directory:
