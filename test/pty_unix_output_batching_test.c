@@ -221,7 +221,11 @@ static void finish_session(PtySession *session)
     pty_session_release(session);
 }
 
-/* The bytes `seq 1 count` writes to a terminal, which maps \n to \r\n. */
+/*
+ * The bytes `seq 1 count` writes with the terminal's \n to \r\n mapping off
+ * (`stty -onlcr`): with it on, macOS sends a \r again when a write blocks on a
+ * full output queue, so the bytes would differ from run to run.
+ */
 static char *expected_seq_output(unsigned count, size_t *out_length)
 {
     size_t capacity = (size_t)count * 12 + 1;
@@ -231,7 +235,7 @@ static char *expected_seq_output(unsigned count, size_t *out_length)
     for (unsigned value = 1; value <= count; value++) {
         length += (size_t)snprintf(expected + length,
                                    capacity - length,
-                                   "%u\r\n",
+                                   "%u\n",
                                    value);
     }
     *out_length = length;
@@ -293,7 +297,7 @@ static void test_buffered_small_writes_arrive_in_one_message(void)
     events.hold_first_output = 1;
     pthread_mutex_unlock(&events.mutex);
     PtySession *session = start_shell(
-        "i=1; while [ $i -le 2000 ]; do echo $i; i=$((i + 1)); done",
+        "stty -onlcr; i=1; while [ $i -le 2000 ]; do echo $i; i=$((i + 1)); done",
         8 * 1024 * 1024);
 
     const struct timespec deadline = deadline_after_seconds(2);
@@ -343,7 +347,7 @@ static void test_backpressure_keeps_every_byte_in_order(void)
     const uint64_t window = 16 * 1024;
     reset_events(window);
     const uint64_t wakes_before = pty_debug_output_ack_wakes();
-    PtySession *session = start_shell("seq 1 50000", window);
+    PtySession *session = start_shell("stty -onlcr; seq 1 50000", window);
     ack_until_output_closed(session, 200);
     finish_session(session);
     assert_seq_output(lines);

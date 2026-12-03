@@ -10,6 +10,11 @@ void main(List<String> arguments) async {
     if (!input.config.buildCodeAssets) return;
 
     final targetOS = input.config.code.targetOS;
+    // iOS apps can't start processes, and its SDK lacks libproc.h.
+    if (targetOS == OS.iOS) {
+      return;
+    }
+
     final platformSources = switch (targetOS) {
       OS.windows => const [
         'src/windows/pty_windows_commandline.c',

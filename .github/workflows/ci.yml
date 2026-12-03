@@ -70,19 +70,6 @@ jobs:
           cmake -S test/fixtures/pty_test_child -B build/pty_test_child
           && cmake --build build/pty_test_child --config Release --parallel 4
 
-      - name: Verify iOS native source compiles
-        if: runner.os == 'macOS'
-        run: >-
-          xcrun --sdk iphonesimulator clang
-          -target arm64-apple-ios13.0
-          -std=gnu11
-          -Wall -Wextra -Werror
-          -DDART_SHARED_LIB
-          -Isrc
-          -Isrc/include
-          -fsyntax-only
-          src/common/*.c src/unix/*.c
-
       - name: Run native tests
         if: runner.os != 'Windows'
         env:
@@ -123,25 +110,6 @@ jobs:
           dart test --concurrency=1
           test/clean_slate_integration_test.dart
           test/clean_slate_spawn_failure_stress_test.dart
-
-      - name: Install example dependencies for iOS
-        if: runner.os == 'macOS'
-        working-directory: example
-        run: dart pub get
-
-      - name: Run iOS simulator integration tests
-        if: runner.os == 'macOS'
-        working-directory: example
-        shell: bash
-        run: |
-          device_id="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-          if [[ -z "$device_id" ]]; then
-            echo 'No available iPhone simulator found.' >&2
-            exit 1
-          fi
-          xcrun simctl boot "$device_id" 2>/dev/null || true
-          xcrun simctl bootstatus "$device_id" -b
-          flutter test -d "$device_id" integration_test/clean_slate_ios_integration_test.dart
 
       - name: Run configured clean-slate Windows integration tests
         if: runner.os == 'Windows'
