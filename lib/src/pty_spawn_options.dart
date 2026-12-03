@@ -1,5 +1,4 @@
 import 'package:flutter_pty2/src/pty_environment.dart';
-import 'package:flutter_pty2/src/pty_session.dart';
 import 'package:flutter_pty2/src/pty_size.dart';
 
 final class PtySpawnOptions {
@@ -42,7 +41,8 @@ final class PtySpawnOptions {
   /// reader and the Dart side. Output is held only while chunks follow each
   /// other within this time, and at most until this long after the previous
   /// chunk, so output after a pause (such as the echo of a keystroke) is
-  /// delivered at once. Exit and [PtySession.close] end a hold immediately.
+  /// delivered at once. The program's exit and closing the session end a hold
+  /// immediately.
   ///
   /// [Duration.zero] turns coalescing off. The value is rounded down to
   /// whole microseconds and must not exceed [maxOutputCoalescing].
