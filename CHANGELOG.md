@@ -10,8 +10,8 @@
 * Add `PtySpawnOptions.outputCoalescing` (Unix; 2 ms by default,
   `Duration.zero` turns it off). Output that arrives right after the previous
   output chunk is held for at most that long so that more of it goes into the
-  same chunk; output after a pause, such as a keystroke's echo, is delivered
-  at once.
+  same chunk, which uses much less CPU for programs that write line by line;
+  output after a pause, such as a keystroke's echo, is delivered at once.
 
 * Add `PtySession.hasForegroundProcess`: whether a program the shell started
   holds the terminal. Unix compares the terminal's foreground process group
@@ -24,9 +24,6 @@
   keeps reading what the terminal has buffered, up to 64 KiB, and posts it as
   one output event instead of one per read, and acknowledging output wakes
   the reader only when it was waiting for credit.
-* Use less CPU on Unix for programs that write line by line, which the
-  terminal hands to the reader one line at a time: with output coalescing on,
-  such output arrives in chunks of several KiB instead of a few hundred bytes.
 
 ## 3.0.0 - 2026-10-21
 
