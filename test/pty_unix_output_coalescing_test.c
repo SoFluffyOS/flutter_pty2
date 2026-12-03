@@ -271,7 +271,7 @@ static void assert_output_equals(const char *expected, size_t expected_length)
     pthread_mutex_unlock(&events.mutex);
 }
 
-/* The bytes `seq 1 count` writes to a terminal, which maps \n to \r\n. */
+/* The bytes `seq 1 count` writes with `stty -onlcr` (see the batching test). */
 static void assert_seq_output(unsigned count)
 {
     size_t capacity = (size_t)count * 12 + 1;
@@ -281,7 +281,7 @@ static void assert_seq_output(unsigned count)
     for (unsigned value = 1; value <= count; value++) {
         length += (size_t)snprintf(expected + length,
                                    capacity - length,
-                                   "%u\r\n",
+                                   "%u\n",
                                    value);
     }
     assert_output_equals(expected, length);
@@ -379,6 +379,7 @@ static size_t burst_messages(uint32_t coalescing_us)
 {
     reset_events(1024 * 1024);
     PtySession *session = start_shell(
+        "stty -onlcr; "
         "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do "
         "echo $i; sleep 0.005; done; sleep 0.3",
         1024 * 1024,
@@ -412,7 +413,7 @@ static void test_exit_ends_hold(void)
 {
     reset_events(1024 * 1024);
     PtySession *session = start_shell(
-        "i=1; while [ $i -le 2000 ]; do echo $i; i=$((i + 1)); done",
+        "stty -onlcr; i=1; while [ $i -le 2000 ]; do echo $i; i=$((i + 1)); done",
         1024 * 1024,
         LONG_DELAY_US);
     ack_until_output_closed(session, 0);
@@ -482,7 +483,7 @@ static void test_backpressure_keeps_every_byte_in_order(void)
     const unsigned lines = 50000;
     const uint64_t window = 16 * 1024;
     reset_events(window);
-    PtySession *session = start_shell("seq 1 50000", window, 2000);
+    PtySession *session = start_shell("stty -onlcr; seq 1 50000", window, 2000);
     ack_until_output_closed(session, 200);
     finish_session(session);
     assert_seq_output(lines);
@@ -500,7 +501,7 @@ static void test_flood_keeps_every_byte_in_order(void)
 {
     const unsigned lines = 300000;
     reset_events(256 * 1024);
-    PtySession *session = start_shell("seq 1 300000", 256 * 1024, 2000);
+    PtySession *session = start_shell("stty -onlcr; seq 1 300000", 256 * 1024, 2000);
     ack_until_output_closed(session, 0);
     finish_session(session);
     assert_seq_output(lines);
