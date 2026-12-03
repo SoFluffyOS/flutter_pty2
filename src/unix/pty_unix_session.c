@@ -35,6 +35,12 @@
  * fast program down, and the batch is large enough already.
  */
 #define PTY_OUTPUT_HOLD_FULL_SLICE_BYTES (12 * 1024)
+/*
+ * The smallest pty buffer the reactor assumes. A macOS pty holds only 1 KiB
+ * between the program and the master, so a slice there fills it long before
+ * PTY_OUTPUT_HOLD_FULL_SLICE_BYTES (see hold_for_more_output).
+ */
+#define PTY_MIN_PTY_BUFFER_BYTES 1024
 
 typedef enum PtyReadResult {
     PTY_READ_CLOSED = 0,
@@ -92,6 +98,18 @@ typedef struct PtyUnixPlatform {
     pthread_cond_t output_hold_done;
     /* Owned by the reactor thread: CLOCK_MONOTONIC of the last output event. */
     uint64_t last_output_post_ns;
+    /*
+     * Owned by the reactor thread: the most one read() of the master has
+     * returned, which is about what the pty buffers between the program and
+     * the master.
+     */
+    size_t largest_master_read;
+    /*
+     * Owned by the reactor thread: whether the last hold filled both the
+     * pty's buffer and the reactor's, a flood, so the next hold reads as soon
+     * as the master is readable from the start.
+     */
+    int output_hold_filled_pty;
     /* Owned by the reactor thread; read_output fills it and posts a copy. */
     uint8_t output_buffer[PTY_REACTOR_BUFFER_SIZE];
 } PtyUnixPlatform;
@@ -381,7 +399,8 @@ static int wake_pending(PtyUnixPlatform *platform)
  * the buffer is full, or a read returns EOF or an error. Returns the new
  * length; *last_result and *last_errno describe the read that ended it.
  */
-static size_t read_available(int master_fd,
+static size_t read_available(PtyUnixPlatform *platform,
+                             int master_fd,
                              uint8_t *buffer,
                              size_t length,
                              size_t capacity,
@@ -399,6 +418,9 @@ static size_t read_available(int master_fd,
             break;
         }
         length += (size_t)result;
+        if ((size_t)result > platform->largest_master_read) {
+            platform->largest_master_read = (size_t)result;
+        }
     }
     *last_result = result;
     *last_errno = read_errno;
@@ -411,16 +433,61 @@ static int read_would_block(ssize_t result, int read_errno)
 }
 
 /*
+ * Whether `gain` bytes in one go mean the pty's buffer was full, so the
+ * program was blocked on it: at least the most one read has ever returned,
+ * and at least PTY_MIN_PTY_BUFFER_BYTES.
+ */
+static int pty_buffer_was_full(PtyUnixPlatform *platform, size_t gain)
+{
+    size_t full = platform->largest_master_read;
+    if (full < PTY_MIN_PTY_BUFFER_BYTES) full = PTY_MIN_PTY_BUFFER_BYTES;
+    return gain >= full;
+}
+
+/*
+ * Waits until the master is readable, something wakes the reactor, or the
+ * deadline passes. poll counts whole milliseconds, so this rounds the wait
+ * down and ends the hold when less than one is left, rather than hold output
+ * past the deadline. Returns 0 when the hold should end.
+ */
+static int wait_for_master(PtyUnixPlatform *platform,
+                           int master_fd,
+                           uint64_t now,
+                           uint64_t deadline)
+{
+    struct pollfd descriptors[2] = {
+        {.fd = master_fd, .events = POLLIN},
+        {.fd = platform->wake_pipe[0], .events = POLLIN},
+    };
+    const int timeout_ms = (int)((deadline - now) / 1000000u);
+    if (timeout_ms == 0) return 0;
+    int result;
+    do {
+        result = poll(descriptors, 2, timeout_ms);
+    } while (result < 0 && errno == EINTR);
+    return result >= 0 && descriptors[1].revents == 0;
+}
+
+/*
  * Holds bytes that were read right after the previous output event, reading
  * more as it arrives, until `output_coalescing_ns` after that event (see
- * pty_output_hold_deadline). It stops early when the buffer or the credit is
- * full, the program writes fast enough to fill the pty's own buffer
- * (PTY_OUTPUT_HOLD_FULL_SLICE_BYTES), a read ends with EOF or an error, the
- * program has exited, or anything wakes the reactor (input to write, a close,
- * a discard), so neither closing nor the exit drain nor input waits for it. While it holds, output_held is
- * set, and the waiter does not post the program's exit until read_output has
- * posted the held bytes (end_output_hold), so output written before the exit
- * still arrives before PTY_EVENT_PROCESS_EXIT. Returns the new length.
+ * pty_output_hold_deadline).
+ *
+ * While the program writes slower than the pty buffers, the reactor sleeps
+ * in slices, so the line discipline gathers several small writes per read.
+ * Once a read or a slice fills the pty's buffer (pty_buffer_was_full), the
+ * program would block in the next sleep, so for the rest of the hold the
+ * reactor reads as soon as the master is readable instead. On Linux that
+ * takes a fast writer; on macOS, whose pty buffers 1 KiB, any steady flood.
+ *
+ * The hold stops early when the buffer or the credit is full, one slice
+ * brings PTY_OUTPUT_HOLD_FULL_SLICE_BYTES, a read ends with EOF or an error,
+ * the program has exited, or anything wakes the reactor (input to write, a
+ * close, a discard), so neither closing nor the exit drain nor input waits
+ * for it. While it holds, output_held is set, and the waiter does not post
+ * the program's exit until read_output has posted the held bytes
+ * (end_output_hold), so output written before the exit still arrives before
+ * PTY_EVENT_PROCESS_EXIT. Returns the new length.
  */
 static size_t hold_for_more_output(PtySession *session,
                                    PtyUnixPlatform *platform,
@@ -447,22 +514,33 @@ static size_t hold_for_more_output(PtySession *session,
     if (!exited) platform->output_held = 1;
     pthread_mutex_unlock(&platform->mutex);
     if (exited) return length;
+    int read_when_readable = platform->output_hold_filled_pty ||
+                             pty_buffer_was_full(platform, length);
     while (now < deadline && length < capacity &&
            read_would_block(*last_result, *last_errno)) {
         if (atomic_load_explicit(&session->process_exited,
                                  memory_order_acquire)) {
             break;
         }
-        uint64_t slice = deadline - now;
-        if (slice > PTY_OUTPUT_HOLD_SLICE_NS) slice = PTY_OUTPUT_HOLD_SLICE_NS;
-        sleep_ns(slice);
-        if (wake_pending(platform)) break;
+        if (read_when_readable) {
+            if (!wait_for_master(platform, master_fd, now, deadline)) break;
+        } else {
+            if (wake_pending(platform)) break;
+            uint64_t slice = deadline - now;
+            if (slice > PTY_OUTPUT_HOLD_SLICE_NS) {
+                slice = PTY_OUTPUT_HOLD_SLICE_NS;
+            }
+            sleep_ns(slice);
+        }
         const size_t before = length;
-        length = read_available(master_fd, buffer, length, capacity,
+        length = read_available(platform, master_fd, buffer, length, capacity,
                                 last_result, last_errno);
-        if (length - before >= PTY_OUTPUT_HOLD_FULL_SLICE_BYTES) break;
+        const size_t gain = length - before;
+        if (gain >= PTY_OUTPUT_HOLD_FULL_SLICE_BYTES) break;
+        if (pty_buffer_was_full(platform, gain)) read_when_readable = 1;
         now = monotonic_ns();
     }
+    platform->output_hold_filled_pty = read_when_readable && length >= capacity;
     return length;
 }
 
@@ -517,7 +595,7 @@ static int read_output(PtySession *session)
 
     ssize_t result = 0;
     int read_errno = 0;
-    size_t length = read_available(master_fd, buffer, 0, capacity,
+    size_t length = read_available(platform, master_fd, buffer, 0, capacity,
                                    &result, &read_errno);
     if (length > 0 && !discard) {
         length = hold_for_more_output(session, platform, master_fd, buffer,

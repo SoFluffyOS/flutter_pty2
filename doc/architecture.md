@@ -136,12 +136,21 @@ posted less than that delay ago. While it holds, it sleeps in slices of at most
 250 µs and drains the master after each, until the delay after the previous
 event has passed. Like kitty's `input_delay`, which bounds latency in the same
 way, output after a pause is posted at once (the echo of a keystroke is not
-delayed), and no byte waits longer than the delay after it was read. A hold
-ends early when the buffer or the credit is full, one slice brings 12 KiB or
-more (a Linux pty buffers only about 16 KiB, so the program would soon block on
-it), a read returns EOF or an
-error, the program has exited, or anything writes to the wake pipe (input to
-write, a close, a discard, the exit). While the reactor holds output, the
+delayed), and no byte waits longer than the delay after it was read.
+
+Sleeping only works while the program writes slower than the pty buffers:
+about 16 KiB on Linux, but only 1 KiB on macOS, which a fast program fills in
+well under a slice and then blocks on. So once the held batch or one slice
+fills the pty's buffer (as much as one read of the master has ever returned,
+at least 1 KiB), the reactor reads for the rest of the hold as soon as the
+master is readable instead of sleeping, and ends the hold when less than a
+millisecond, `poll`'s unit, is left. A hold that also filled the reactor's
+64 KiB buffer starts the next one that way, since the program is flooding.
+
+A hold ends early when the buffer or the credit is full, one slice brings
+12 KiB or more, a read returns EOF or an error, the program has exited, or
+anything writes to the wake pipe (input to write, a close, a discard, the
+exit). While the reactor holds output, the
 waiter waits for it to be posted before it posts the program's exit, so output
 read before the exit still arrives before `PROCESS_EXIT`. Windows ignores the
 setting.
