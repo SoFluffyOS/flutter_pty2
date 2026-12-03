@@ -148,9 +148,10 @@ millisecond, `poll`'s unit, is left. A hold that also filled the reactor's
 64 KiB buffer starts the next one that way, since the program is flooding.
 
 A hold ends early when the buffer or the credit is full, one slice brings
-12 KiB or more, a read returns EOF or an error, the program has exited, or
-anything writes to the wake pipe (input to write, a close, a discard, the
-exit). While the reactor holds output, the
+12 KiB or more, a read returns EOF or an error, the program has exited, input
+waits to be written (the reactor writes only between holds, and a program
+echoing it back would wait for each one), or anything writes to the wake pipe
+(input to write, a close, a discard, the exit). While the reactor holds output, the
 waiter waits for it to be posted before it posts the program's exit, so output
 read before the exit still arrives before `PROCESS_EXIT`. Windows ignores the
 setting.

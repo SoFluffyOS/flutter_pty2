@@ -432,6 +432,15 @@ static int read_would_block(ssize_t result, int read_errno)
     return result < 0 && (read_errno == EAGAIN || read_errno == EWOULDBLOCK);
 }
 
+static int writes_waiting_to_flush(PtyUnixPlatform *platform)
+{
+    pthread_mutex_lock(&platform->mutex);
+    const int waiting =
+        pty_write_queue_queued_bytes(&platform->write_queue) != 0;
+    pthread_mutex_unlock(&platform->mutex);
+    return waiting;
+}
+
 /*
  * Whether `gain` bytes in one go mean the pty's buffer was full, so the
  * program was blocked on it: at least the most one read has ever returned,
@@ -508,18 +517,23 @@ static size_t hold_for_more_output(PtySession *session,
     if (deadline == 0) return length;
     // The waiter records the exit under the mutex, so either it sees this
     // hold and waits for its event, or this sees the exit and does not hold.
+    // Input waiting to be written ends a hold too: the reactor writes it only
+    // between holds, and a program echoing it back would wait for each one.
     pthread_mutex_lock(&platform->mutex);
     const int exited = atomic_load_explicit(&session->process_exited,
                                             memory_order_acquire);
-    if (!exited) platform->output_held = 1;
+    const int writes_waiting =
+        pty_write_queue_queued_bytes(&platform->write_queue) != 0;
+    if (!exited && !writes_waiting) platform->output_held = 1;
     pthread_mutex_unlock(&platform->mutex);
-    if (exited) return length;
+    if (exited || writes_waiting) return length;
     int read_when_readable = platform->output_hold_filled_pty ||
                              pty_buffer_was_full(platform, length);
     while (now < deadline && length < capacity &&
            read_would_block(*last_result, *last_errno)) {
         if (atomic_load_explicit(&session->process_exited,
-                                 memory_order_acquire)) {
+                                 memory_order_acquire) ||
+            writes_waiting_to_flush(platform)) {
             break;
         }
         if (read_when_readable) {
