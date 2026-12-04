@@ -41,6 +41,12 @@
  * PTY_OUTPUT_HOLD_FULL_SLICE_BYTES (see hold_for_more_output).
  */
 #define PTY_MIN_PTY_BUFFER_BYTES 1024
+/*
+ * The most input one flush may write and still count as typed (see
+ * last_input_write_ns): a keystroke, an escape sequence or a short paste.
+ * The echo of a longer paste is a flood like any other and stays coalesced.
+ */
+#define PTY_TYPED_INPUT_BYTES 1024
 
 typedef enum PtyReadResult {
     PTY_READ_CLOSED = 0,
@@ -98,6 +104,13 @@ typedef struct PtyUnixPlatform {
     pthread_cond_t output_hold_done;
     /* Owned by the reactor thread: CLOCK_MONOTONIC of the last output event. */
     uint64_t last_output_post_ns;
+    /*
+     * Owned by the reactor thread: CLOCK_MONOTONIC of the last flush that
+     * wrote typed input (at most PTY_TYPED_INPUT_BYTES) and emptied the
+     * queue. Output read within `output_coalescing_ns` of it is the program's
+     * response, such as an echo or a redraw, and is never held.
+     */
+    uint64_t last_input_write_ns;
     /*
      * Owned by the reactor thread: the most one read() of the master has
      * returned, which is about what the pty buffers between the program and
@@ -311,6 +324,8 @@ static void close_slave(PtyUnixPlatform *platform)
     if (slave_fd >= 0) close(slave_fd);
 }
 
+static uint64_t monotonic_ns(void);
+
 static int pty_unix_flush_write_queue(PtySession *session)
 {
     PtyUnixPlatform *platform = platform_for(session);
@@ -319,15 +334,22 @@ static int pty_unix_flush_write_queue(PtySession *session)
     const int master_fd = platform->master_fd;
     pthread_mutex_unlock(&platform->mutex);
     if (master_fd < 0) return 0;
+    uint64_t written = 0;
     while (true) {
         PtyWriteChunk *chunk = pty_write_queue_dequeue(&platform->write_queue);
-        if (chunk == NULL) return 1;
+        if (chunk == NULL) {
+            if (written > 0 && written <= PTY_TYPED_INPUT_BYTES) {
+                platform->last_input_write_ns = monotonic_ns();
+            }
+            return 1;
+        }
         while (chunk->offset < chunk->length) {
             const ssize_t result = write(master_fd,
                                          chunk->bytes + chunk->offset,
                                          chunk->length - chunk->offset);
             if (result > 0) {
                 chunk->offset += (uint64_t)result;
+                written += (uint64_t)result;
                 continue;
             }
             if (result < 0 && errno == EINTR) continue;
@@ -489,6 +511,10 @@ static int wait_for_master(PtyUnixPlatform *platform,
  * reactor reads as soon as the master is readable instead. On Linux that
  * takes a fast writer; on macOS, whose pty buffers 1 KiB, any steady flood.
  *
+ * Output read within `output_coalescing_ns` of typed input written to the
+ * master (last_input_write_ns) is not held, so an echo or a redraw takes
+ * no longer than without coalescing.
+ *
  * The hold stops early when the buffer or the credit is full, one slice
  * brings PTY_OUTPUT_HOLD_FULL_SLICE_BYTES, a read ends with EOF or an error,
  * the program has exited, or anything wakes the reactor (input to write, a
@@ -515,6 +541,11 @@ static size_t hold_for_more_output(PtySession *session,
     const uint64_t deadline = pty_output_hold_deadline(
         now, platform->last_output_post_ns, session->output_coalescing_ns);
     if (deadline == 0) return length;
+    // Output right after typed input answers it: a held echo or redraw would
+    // add the delay to every keystroke typed back to back.
+    if (now - platform->last_input_write_ns < session->output_coalescing_ns) {
+        return length;
+    }
     // The waiter records the exit under the mutex, so either it sees this
     // hold and waits for its event, or this sees the exit and does not hold.
     // Input waiting to be written ends a hold too: the reactor writes it only

@@ -11,7 +11,8 @@
   `Duration.zero` turns it off). Output that arrives right after the previous
   output chunk is held for at most that long so that more of it goes into the
   same chunk, which uses much less CPU for programs that write line by line;
-  output after a pause, such as a keystroke's echo, is delivered at once.
+  output after a pause or right after typing, such as a keystroke's echo, is
+  delivered at once.
 
 * Add `PtySession.hasForegroundProcess`: whether a program the shell started
   holds the terminal. Unix compares the terminal's foreground process group

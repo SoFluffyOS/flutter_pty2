@@ -135,8 +135,11 @@ default) the reactor holds such a batch when the previous output event was
 posted less than that delay ago. While it holds, it sleeps in slices of at most
 250 µs and drains the master after each, until the delay after the previous
 event has passed. Like kitty's `input_delay`, which bounds latency in the same
-way, output after a pause is posted at once (the echo of a keystroke is not
-delayed), and no byte waits longer than the delay after it was read.
+way, output after a pause is posted at once, and no byte waits longer than the
+delay after it was read. Output read within the delay after the reactor wrote
+typed input (a flush of at most 1 KiB that emptied the queue) is never held
+either, so an echo or a redraw typed back to back is not delayed; a longer
+paste's echo is coalesced like any flood.
 
 Sleeping only works while the program writes slower than the pty buffers:
 about 16 KiB on Linux, but only 1 KiB on macOS, which a fast program fills in

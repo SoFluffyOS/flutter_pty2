@@ -97,7 +97,9 @@ static inline int pty_output_ack_wakes_reader(uint64_t credit_before,
  * input_delay, output is held only when the previous event was posted less
  * than `delay` ago, and only until `delay` after that event: an isolated
  * write, such as the echo of a keystroke after a pause, is posted at once,
- * and no byte waits longer than `delay` after it was read. Returns the
+ * and no byte waits longer than `delay` after it was read. (The reactor also
+ * posts at once within `delay` of typed input, see last_input_write_ns.)
+ * Returns the
  * deadline in the clock of `now` and `last_post`, or 0 to post now. A
  * `last_post` of 0 means nothing was posted yet.
  */

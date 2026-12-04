@@ -40,8 +40,9 @@ final class PtySpawnOptions {
   /// per few hundred bytes, and each chunk costs CPU on both the native
   /// reader and the Dart side. Output is held only while chunks follow each
   /// other within this time, and at most until this long after the previous
-  /// chunk, so output after a pause (such as the echo of a keystroke) is
-  /// delivered at once. The program's exit and closing the session end a hold
+  /// chunk, so output after a pause is delivered at once. So is output within
+  /// this time of typed input (up to 1 KiB written), such as the echo of a
+  /// keystroke. The program's exit and closing the session end a hold
   /// immediately.
   ///
   /// [Duration.zero] turns coalescing off. The value is rounded down to

@@ -326,9 +326,9 @@ static void type_byte(PtySession *session, uint64_t request_id, uint8_t byte)
 }
 
 /*
- * A keystroke after a pause is echoed at once, however long the delay. A
- * second one right after it is held, but not past the delay after the first
- * echo.
+ * A keystroke is echoed at once, however long the delay: after a pause, and
+ * right after the previous echo, since output that answers typed input is
+ * never held.
  */
 static void test_isolated_echo_is_not_delayed(void)
 {
@@ -355,20 +355,24 @@ static void test_isolated_echo_is_not_delayed(void)
 
     // Back to back: typed 10 ms after the previous echo was posted.
     sleep_microseconds(10000);
+    typed = now_ns();
     type_byte(session, 3, 'c');
     lock_and_wait_for_messages(3);
-    const uint64_t held_gap = events.message_times[2] - second_post;
+    const uint64_t third_latency = events.message_times[2] - typed;
+    const uint64_t gap = events.message_times[2] - second_post;
     pthread_mutex_unlock(&events.mutex);
     pty_session_ack_output(session, 1);
 
     finish_session(session);
     assert_output_equals("abc", 3);
-    printf("echo latency: %.2f ms, %.2f ms; back-to-back gap %.2f ms\n",
-           first_latency / 1e6, second_latency / 1e6, held_gap / 1e6);
+    printf("echo latency: %.2f ms, %.2f ms; back to back %.2f ms (gap %.2f "
+           "ms)\n",
+           first_latency / 1e6, second_latency / 1e6, third_latency / 1e6,
+           gap / 1e6);
     assert(first_latency < 40 * MS);
     assert(second_latency < 40 * MS);
-    assert(held_gap >= 80 * MS);
-    assert(held_gap < (LONG_DELAY_US / 1000 + 60) * MS);
+    assert(third_latency < 40 * MS);
+    assert(gap < 80 * MS);
 }
 
 /*

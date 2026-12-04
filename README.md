@@ -69,8 +69,9 @@ Dart writes. Concurrent writes wait in order for space in that window.
 
 On Unix, `outputCoalescing` (2 ms by default) lets the reader hold output that
 arrives right after the previous chunk for at most that long, so a program that
-writes line by line produces fewer, larger chunks. Output after a pause, such as
-the echo of a keystroke, is delivered at once. `Duration.zero` turns it off.
+writes line by line produces fewer, larger chunks. Output after a pause, or
+within that time of typed input (up to 1 KiB), such as the echo of a keystroke,
+is delivered at once. `Duration.zero` turns it off.
 
 ### Input and lifecycle semantics
 

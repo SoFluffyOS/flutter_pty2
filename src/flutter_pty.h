@@ -84,8 +84,9 @@ typedef struct PtySpawnOptions {
     /*
      * Unix only: the longest time, in microseconds, output read right after
      * the previous output event may be held so that more of it goes into the
-     * same event. Output after a pause is posted at once. 0 disables it; at
-     * most PTY_MAX_OUTPUT_COALESCING_US. Ignored on Windows.
+     * same event. Output after a pause, or within this time of typed input
+     * (at most 1 KiB written), is posted at once. 0 disables it; at most
+     * PTY_MAX_OUTPUT_COALESCING_US. Ignored on Windows.
      */
     uint32_t output_coalescing_us;
 } PtySpawnOptions;
