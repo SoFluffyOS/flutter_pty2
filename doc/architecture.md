@@ -127,6 +127,38 @@ event per read. An output acknowledgement writes to the wake pipe only when the
 credit was 0, because that is the only state in which the reactor stops
 polling the master for input.
 
+A program that writes line by line still makes the master readable for every
+line or so, because the line discipline hands output to the master in small
+pieces (with `OPOST`/`ONLCR` on, about one line each), so the reader would post
+one event of a few hundred bytes per wake-up. With `outputCoalescing` (2 ms by
+default) the reactor holds such a batch when the previous output event was
+posted less than that delay ago. While it holds, it sleeps in slices of at most
+250 µs and drains the master after each, until the delay after the previous
+event has passed. Like kitty's `input_delay`, which bounds latency in the same
+way, output after a pause is posted at once, and no byte waits longer than the
+delay after it was read. Output read within the delay after the reactor wrote
+typed input (a flush of at most 1 KiB that emptied the queue) is never held
+either, so an echo or a redraw typed back to back is not delayed; a longer
+paste's echo is coalesced like any flood.
+
+Sleeping only works while the program writes slower than the pty buffers:
+about 16 KiB on Linux, but only 1 KiB on macOS, which a fast program fills in
+well under a slice and then blocks on. So once the held batch or one slice
+fills the pty's buffer (as much as one read of the master has ever returned,
+at least 1 KiB), the reactor reads for the rest of the hold as soon as the
+master is readable instead of sleeping, and ends the hold when less than a
+millisecond, `poll`'s unit, is left. A hold that also filled the reactor's
+64 KiB buffer starts the next one that way, since the program is flooding.
+
+A hold ends early when the buffer or the credit is full, one slice brings
+12 KiB or more, a read returns EOF or an error, the program has exited, input
+waits to be written (the reactor writes only between holds, and a program
+echoing it back would wait for each one), or anything writes to the wake pipe
+(input to write, a close, a discard, the exit). While the reactor holds output, the
+waiter waits for it to be posted before it posts the program's exit, so output
+read before the exit still arrives before `PROCESS_EXIT`. Windows ignores the
+setting.
+
 The program is not a child of the host process. Spawning forks a short-lived
 launcher, which forks a supervisor and exits, so init adopts the supervisor.
 The supervisor forks the program, waits for it with `waitid(WNOWAIT)` and
